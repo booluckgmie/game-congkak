@@ -1,79 +1,60 @@
 extends Control
+## Root: shared themed background + screen navigation.
 
-var logic := CongkakLogic.new()
-var buttons: Array[Button] = []
-var stores: Array[Label] = []
-var status := Label.new()
+var bg: ThemedBG
+var screens := {}
+var current: Screen
+var _from := {}
+var _to := {}
+var _tt := 1.0
+var _dur := 1.0
+var _switching := false
 
 func _ready() -> void:
-	var root := VBoxContainer.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_theme_constant_override("separation", 12)
-	add_child(root)
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.add_theme_font_size_override("font_size", 22)
-	root.add_child(status)
+	get_window().theme = App.theme
+	UI.fill(self)
+	bg = ThemedBG.new()
+	add_child(bg)
+	UI.fill(bg)
+	screens = {"splash": SplashScreen.new(), "hub": HubScreen.new(), "story": StoryScreen.new(), "game": GameScreen.new()}
+	for k in screens:
+		var s: Screen = screens[k]
+		s.main = self
+		add_child(s)
+		UI.fill(s)
+	App.lang_changed.connect(func(): UI.refresh_tr(self))
+	go("splash")
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 10)
-	root.add_child(row)
-	stores.resize(2)
-	stores[1] = _store_label()
-	row.add_child(stores[1])
+func _process(delta: float) -> void:
+	if _tt < 1.0:
+		_tt = minf(1.0, _tt + delta / _dur)
+		bg.set_th(Stages.lerp_theme(_from, _to, _tt * _tt * (3.0 - 2.0 * _tt)))
 
-	var mid := VBoxContainer.new()
-	mid.add_theme_constant_override("separation", 10)
-	row.add_child(mid)
-	buttons.resize(CongkakLogic.SIZE)
-	# Top row: Player 1 (indices 14..8, shown left->right). Bottom: Player 0 (0..6).
-	var top := HBoxContainer.new()
-	var bottom := HBoxContainer.new()
-	for c in CongkakLogic.HOUSES:
-		var ti := 14 - c
-		top.add_child(_house_button(ti))
-		bottom.add_child(_house_button(c))
-	mid.add_child(top)
-	mid.add_child(bottom)
+func fade_theme(to: Dictionary, dur := 1.2) -> void:
+	_from = bg.th
+	_to = to
+	_dur = maxf(dur, 0.01)
+	_tt = 0.0
 
-	stores[0] = _store_label()
-	row.add_child(stores[0])
+func set_theme_now(to: Dictionary) -> void:
+	_tt = 1.0
+	bg.set_th(to)
 
-	var restart := Button.new()
-	restart.text = "New game"
-	restart.pressed.connect(func(): logic.reset(); _refresh())
-	root.add_child(restart)
-	_refresh()
-
-func _store_label() -> Label:
-	var l := Label.new()
-	l.custom_minimum_size = Vector2(90, 150)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", 28)
-	return l
-
-func _house_button(i: int) -> Button:
-	var b := Button.new()
-	b.custom_minimum_size = Vector2(90, 90)
-	b.add_theme_font_size_override("font_size", 28)
-	b.pressed.connect(func(): _on_house(i))
-	buttons[i] = b
-	return b
-
-func _on_house(i: int) -> void:
-	if logic.play(i):
-		_refresh()
-
-func _refresh() -> void:
-	for i in CongkakLogic.SIZE:
-		if buttons[i]:
-			buttons[i].text = str(logic.board[i])
-			buttons[i].disabled = logic.game_over or not (logic.is_own_house(logic.current, i) and logic.board[i] > 0)
-	stores[0].text = "P1\n%d" % logic.board[7]
-	stores[1].text = "P2\n%d" % logic.board[15]
-	if logic.game_over:
-		status.text = "Draw!" if logic.winner == 2 else "Player %d wins!" % (logic.winner + 1)
-	else:
-		status.text = "Player %d's turn" % (logic.current + 1)
+func go(name: String) -> void:
+	if _switching:
+		return
+	_switching = true
+	var next: Screen = screens[name]
+	if current != null:
+		var out := create_tween()
+		out.tween_property(current, "modulate:a", 0.0, 0.18)
+		await out.finished
+		current.visible = false
+		current.exit()
+	current = next
+	next.modulate.a = 0.0
+	next.visible = true
+	next.enter()
+	var tw := create_tween()
+	tw.tween_property(next, "modulate:a", 1.0, 0.25)
+	_switching = false
