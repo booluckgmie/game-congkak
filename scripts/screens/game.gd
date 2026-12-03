@@ -26,6 +26,11 @@ var _stage := 0
 var _mode := "direct"
 var _status_cb: Callable
 var _audio: Array = [340.0, 16.0]
+var _round_lbl: Label
+var _op: CongkakOpening
+var _choose_for := -1
+
+signal _picked(pit: int)
 
 func _ready() -> void:
 	var root := VBoxContainer.new()
@@ -76,6 +81,8 @@ func _ready() -> void:
 	_food.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_food.clip_text = true
 	sh.add_child(_food)
+	_round_lbl = UI.lbl("", 10, Color("fde047"), "xbold")
+	sh.add_child(_round_lbl)
 	_region = UI.lbl("", 10, Color("fef3c7", 0.7), "xbold")
 	sh.add_child(_region)
 
@@ -181,6 +188,7 @@ func enter() -> void:
 
 func exit() -> void:
 	_gen += 1
+	_picked.emit(-1)
 	_close_modal()
 
 func _process(_d: float) -> void:
@@ -213,6 +221,7 @@ func _refresh_static() -> void:
 		_region.text = loc["region"].to_upper()
 	_opp_emblem.queue_redraw()
 	_style_preview()
+	_round_lbl.text = (App.t("round_n", [logic.round_no]) + "/%d  " % CongkakLogic.MAX_ROUNDS) if logic.traditional else ""
 	if _status_cb.is_valid():
 		_status.text = _status_cb.call()
 
@@ -223,12 +232,111 @@ func _reset_match() -> void:
 	board.preview = []
 	board.hand_pit = -1
 	board.interactive = true
+	board.burnt = logic.burnt
+	board.hand2_pit = -1
+	_choose_for = -1
 	_busy = false
 
 func _begin() -> void:
 	_close_modal()
 	_reset_match()
+	logic.traditional = App.rules == "traditional"
+	board.burnt = logic.burnt
+	_refresh_static()
+	if logic.traditional:
+		_run_opening()
+	else:
+		_next_turn()
+
+# ---------------------------------------------------------------- traditional opening
+func _choose(p: int) -> int:
+	if _mode != "pvp" and p == 1:
+		return CongkakAI.choose(_op.board, App.difficulty)
+	var gen := _gen
+	_choose_for = p
+	board.playable = CongkakLogic.legal(_op.board, p)
+	var pit: int = await _picked
+	_choose_for = -1
+	board.playable = []
+	return pit if gen == _gen else -1
+
+func _show_hands() -> void:
+	board.hand_pit = _op.pit[0] if _op.state[0] == "sowing" else -1
+	board.hand_count = _op.hand[0]
+	board.hand2_pit = _op.pit[1] if _op.state[1] == "sowing" else -1
+	board.hand2_count = _op.hand[1]
+
+func _run_opening() -> void:
+	var gen := _gen
+	_busy = true
+	_op = CongkakOpening.new(logic.board)
+	_set_status(func(): return App.t("op_pick"))
+	var a := await _choose(0)
+	if gen != _gen or a < 0:
+		return
+	if _mode == "pvp":
+		_set_status(func(): return App.t("op_pick_p2"))
+	var b := await _choose(1)
+	if gen != _gen or b < 0:
+		return
+	_op.start(0, a)
+	_op.start(1, b)
+	board.board = _op.board.duplicate()
+	_set_status(func(): return App.t("op_run"))
+	_skip.visible = true
+	var combo := 0
+	board.skip = false
+	while not _op.done():
+		var need := _op.choice_needed()
+		if need >= 0:
+			_show_hands()
+			_set_status(func(): return App.t("op_choose") if need == 0 or _mode != "pvp" else App.t("op_choose_p2"))
+			var pit := await _choose(need)
+			if gen != _gen or pit < 0:
+				return
+			_op.start(need, pit)
+			_set_status(func(): return App.t("op_run"))
+			continue
+		var ev := _op.step()
+		board.board = _op.board.duplicate()
+		_show_hands()
+		for e in ev:
+			match e["t"]:
+				"drop":
+					combo += 1
+					App.sfx("drop", combo, _audio)
+					board._pop[e["pit"]] = 1.0
+				"relay": App.sfx("scoop", 0, _audio)
+				"store": App.sfx("bonus", 0, _audio)
+				"capture":
+					App.sfx("capture", 0, _audio)
+					for k in [e["pit"], e["opp"]]:
+						board._flash[k] = 1.0
+		if not board.skip:
+			await get_tree().create_timer(0.17 / _speed).timeout
+			if gen != _gen:
+				return
+	_skip.visible = false
+	board.hand_pit = -1
+	board.hand2_pit = -1
+	logic.board = _op.board.duplicate()
+	logic.current = _op.stop_order[0]
+	board.board = logic.board.duplicate()
+	_busy = false
+	if CongkakLogic.round_over(logic.board, logic.current):
+		logic.finish_round()
+	else:
+		var first := logic.current
+		_set_status(func(): return App.t("op_first", [_who(1 - first), _who(first)]))
+		await get_tree().create_timer(1.1).timeout
+		if gen != _gen:
+			return
 	_next_turn()
+
+func _who(p: int) -> String:
+	if _mode == "pvp":
+		return _pname() if p == 0 else App.t("p2")
+	return _pname() if p == 0 else str(Stages.LIST[_stage]["challenger"])
 
 func _flip() -> void:
 	board.mirrored = not board.mirrored
@@ -254,6 +362,9 @@ func _next_turn() -> void:
 	if logic.over:
 		_finish()
 		return
+	if logic.round_done:
+		_show_round_end()
+		return
 	board.board = logic.board.duplicate()
 	if _human_turn():
 		board.playable = CongkakLogic.legal(logic.board, logic.current)
@@ -272,11 +383,15 @@ func _ai_turn(gen: int) -> void:
 	await get_tree().create_timer(0.55).timeout
 	if gen != _gen or logic.over:
 		return
-	var pit := CongkakAI.choose(logic.board, App.difficulty)
+	var pit := CongkakAI.choose(logic.board, App.difficulty, logic.burnt)
 	if pit >= 0:
 		_run(pit)
 
 func _on_pit(idx: int) -> void:
+	if _choose_for >= 0:
+		if CongkakLogic.is_own_house(_choose_for, idx) and _op.board[idx] > 0:
+			_picked.emit(idx)
+		return
 	if _busy or logic.over or not _human_turn() or not logic.can_play(idx):
 		return
 	_run(idx)
@@ -285,7 +400,7 @@ func _on_hover(idx: int) -> void:
 	if not _preview_on or _busy or idx < 0 or not (idx in board.playable):
 		board.preview = []
 		return
-	board.preview = CongkakLogic.compute(logic.board, logic.current, idx, false)["visited"]
+	board.preview = CongkakLogic.compute(logic.board, logic.current, idx, false, logic.burnt)["visited"]
 
 func _run(pit: int) -> void:
 	var gen := _gen
@@ -293,7 +408,7 @@ func _run(pit: int) -> void:
 	board.playable = []
 	board.preview = []
 	_skip.visible = true
-	var res := CongkakLogic.compute(logic.board, logic.current, pit, true)
+	var res := CongkakLogic.compute(logic.board, logic.current, pit, true, logic.burnt)
 	_set_status(func(): return App.t("st_sow"))
 	var relays: Array = []
 	for s in res["steps"]:
@@ -309,11 +424,11 @@ func _run(pit: int) -> void:
 			var amt: int = res["capture"]
 			_set_status(func(): return App.t("st_capture", [amt]))
 	logic.apply(res)
-	_busy = false
 	if res["outcome"] != "end":
 		await get_tree().create_timer(0.5).timeout
 		if gen != _gen:
 			return
+	_busy = false  # stay locked through the bonus/capture pause so taps can't start a second move
 	_next_turn()
 
 # ---------------------------------------------------------------- modals
@@ -440,6 +555,33 @@ func _show_menu(rules := false) -> void:
 		v.add_child(q)
 	_open_modal(cv[0])
 
+func _show_round_end() -> void:
+	board.board = logic.board.duplicate()
+	board.playable = []
+	App.sfx("bonus", 0, _audio)
+	await get_tree().create_timer(0.7).timeout
+	var th := Stages.theme_of(_stage)
+	var me: int = logic.board[7]
+	var opp: int = logic.board[15]
+	var cv := _card(440)
+	var v: VBoxContainer = cv[1]
+	v.add_child(UI.lbl(App.t("rd_title", [logic.round_no]), 26, th["accent2"], "display", HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UI.lbl("%d  –  %d" % [me, opp], 44, Color.WHITE, "display", HORIZONTAL_ALIGNMENT_CENTER))
+	for p in 2:
+		var n := CongkakLogic.fillable(logic.board[CongkakLogic.STORE[p]])
+		v.add_child(UI.lbl(App.t("rd_fill", [_who(p), n, CongkakLogic.HOUSES - n]), 14, Color(1, 1, 1, 0.85), "bold", HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UI.lbl(App.t("rd_note"), 12, Color(1, 1, 1, 0.6), "body", HORIZONTAL_ALIGNMENT_CENTER))
+	_modal_btn(v, "rd_next", th, true, func():
+		if not logic.round_done:
+			return
+		logic.start_next_round()
+		board.burnt = logic.burnt
+		board.board = logic.board.duplicate()
+		_close_modal()
+		_refresh_static()
+		_next_turn())
+	_open_modal(cv[0])
+
 func _finish() -> void:
 	var th := Stages.theme_of(_stage)
 	var me: int = logic.board[7]
@@ -467,6 +609,8 @@ func _finish() -> void:
 			sub = App.t("go_lose_sub", [st["challenger"], st["state"]])
 	elif _mode == "direct" and not draw:
 		sub = "" if win else App.t("go_lose_sub", [st["challenger"], st["state"]])
+	if logic.traditional and not draw:
+		sub = (sub + "\n" if sub != "" else "") + App.t("go_cant_fill", [_who(1 - logic.winner)])
 	App.sfx("win" if win else ("lose" if not draw and _mode != "pvp" else "bonus"), 0, _audio)
 	await get_tree().create_timer(0.8).timeout
 	var cv := _card(440)

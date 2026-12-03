@@ -23,6 +23,9 @@ var show_labels := true
 var label_bottom := ""
 var label_top := ""
 var hand_text := "HAND"
+var burnt: Array = []
+var hand2_pit := -1
+var hand2_count := 0
 
 var _pop := {}
 var _flash := {}
@@ -198,10 +201,17 @@ func _draw() -> void:
 		var c := pit_center(i)
 		_draw_pit(c, r)
 		var n: int = board[i]
-		_draw_seeds(c, r * 0.8, r * 0.8, n, r * 0.2, 1.0 + 0.35 * _pop.get(i, 0.0), i)
+		var is_burnt: bool = not burnt.is_empty() and burnt[i]
+		if is_burnt:
+			draw_circle(c, r, Color(0.02, 0.01, 0.01, 0.82))
+			var q := r * 0.45
+			draw_line(c + Vector2(-q, -q), c + Vector2(q, q), Color(0.55, 0.2, 0.1, 0.9), 3.0)
+			draw_line(c + Vector2(-q, q), c + Vector2(q, -q), Color(0.55, 0.2, 0.1, 0.9), 3.0)
+		else:
+			_draw_seeds(c, r * 0.8, r * 0.8, n, r * 0.2, 1.0 + 0.35 * _pop.get(i, 0.0), i)
 		var right := c.x > s.x * 0.5
 		var bx := c.x + (-1.0 if right else 1.0) * (r + 15.0 * sc)
-		draw_string(App.f_xbold, Vector2(bx - 15, c.y + 6.0 * sc), str(n), HORIZONTAL_ALIGNMENT_CENTER, 30,
+		draw_string(App.f_xbold, Vector2(bx - 15, c.y + 6.0 * sc), "x" if is_burnt else str(n), HORIZONTAL_ALIGNMENT_CENTER, 30,
 			int(15.0 * sc), (Color("fde68a") if i < 7 else Color(1, 1, 1, 0.8)))
 		if i in playable:
 			var pulse := 0.5 + 0.5 * sin(_t * 5.0)
@@ -221,13 +231,18 @@ func _draw() -> void:
 		draw_circle(pc, r * 0.2, Color(1, 1, 1, 0.85))
 		draw_arc(pc, r * 0.32, 0, TAU, 24, Color(accent.r, accent.g, accent.b, 0.9), 2.0)
 
-	# sowing hand
-	if hand_pit >= 0:
-		var hp := pit_center(hand_pit) + Vector2(r * 0.15, -r * 1.25)
-		draw_circle(hp + Vector2(0, 3), r * 0.62, Color(0, 0, 0, 0.45))
-		draw_circle(hp, r * 0.6, Color("fcd34d"))
-		draw_arc(hp, r * 0.6, 0, TAU, 32, Color.WHITE, 2.5)
-		draw_string(App.f_xbold, hp + Vector2(-r, r * 0.22), str(hand_count), HORIZONTAL_ALIGNMENT_CENTER, r * 2, int(r * 0.75), Color("451a03"))
+	# sowing hands (second hand only during the simultaneous opening)
+	_draw_hand(hand_pit, hand_count, Color("fcd34d"), Color("451a03"), r)
+	_draw_hand(hand2_pit, hand2_count, Color("67e8f9"), Color("083344"), r)
+
+func _draw_hand(pit: int, count: int, fill: Color, ink: Color, r: float) -> void:
+	if pit < 0:
+		return
+	var hp := pit_center(pit) + Vector2(r * 0.15, -r * 1.25)
+	draw_circle(hp + Vector2(0, 3), r * 0.62, Color(0, 0, 0, 0.45))
+	draw_circle(hp, r * 0.6, fill)
+	draw_arc(hp, r * 0.6, 0, TAU, 32, Color.WHITE, 2.5)
+	draw_string(App.f_xbold, hp + Vector2(-r, r * 0.22), str(count), HORIZONTAL_ALIGNMENT_CENTER, r * 2, int(r * 0.75), ink)
 
 func _glow_gradient() -> Gradient:
 	var g := Gradient.new()

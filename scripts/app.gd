@@ -13,6 +13,7 @@ var difficulty := "medium"
 var unlocked := 1
 var completed: Array = []
 var sound_on := true
+var rules := "traditional"   # traditional | quick
 
 var f_body: Font
 var f_bold: Font
@@ -65,6 +66,7 @@ func _load() -> void:
 	unlocked = cf.get_value("p", "unlocked", 1)
 	completed = cf.get_value("p", "completed", [])
 	sound_on = cf.get_value("p", "sound", true)
+	rules = cf.get_value("p", "rules", "traditional")
 
 func save() -> void:
 	var cf := ConfigFile.new()
@@ -75,6 +77,7 @@ func save() -> void:
 	cf.set_value("p", "unlocked", unlocked)
 	cf.set_value("p", "completed", completed)
 	cf.set_value("p", "sound", sound_on)
+	cf.set_value("p", "rules", rules)
 	cf.save(SAVE_PATH)
 
 func set_lang(l: String) -> void:
@@ -128,6 +131,26 @@ const STR := {
 	"mode_story_s": ["Mod Cerita: takluk 5 wilayah & budaya negeri", "Story mode: conquer 5 regions & state culture"],
 	"mode_pvp": ["Main Berdua", "Two Players"],
 	"mode_pvp_s": ["Kongsi skrin bersama rakan atau keluarga", "Share one screen with friends or family"],
+	"hub_rules": ["PERATURAN", "RULES"],
+	"rules_traditional": ["Tradisional", "Traditional"], "rules_quick": ["Pantas", "Quick"],
+	"rules_traditional_d": ["Pembukaan serentak • kampung hangus", "Simultaneous opening • burnt houses"],
+	"rules_quick_d": ["Satu pusingan • giliran bergilir", "Single round • alternating turns"],
+	"round_n": ["PUSINGAN %d", "ROUND %d"],
+	"op_pick": ["Pembukaan serentak: pilih kampung anda", "Simultaneous opening: pick your house"],
+	"op_pick_p2": ["Pemain 2: pilih kampung anda", "Player 2: pick your house"],
+	"op_run": ["Kedua-dua pemain menyemai serentak...", "Both players sow at once..."],
+	"op_choose": ["Rumah! Pilih kampung seterusnya", "Rumah! Pick your next house"],
+	"op_choose_p2": ["Rumah Pemain 2! Pilih kampung", "Player 2's rumah! Pick a house"],
+	"op_first": ["%s berhenti dahulu - %s bermula", "%s stopped first - %s starts"],
+	"rd_title": ["Pusingan %d Tamat", "Round %d Over"],
+	"rd_fill": ["%s: %d kampung penuh, %d hangus", "%s: %d full houses, %d burnt"],
+	"rd_note": ["Kampung hangus dilangkau semasa menyemai.", "Burnt houses are skipped when sowing."],
+	"rd_next": ["Pusingan Seterusnya", "Next Round"],
+	"go_cant_fill": ["%s tidak dapat mengisi satu kampung pun.", "%s cannot fill a single house."],
+	"rule_5": ["5. Pembukaan: kedua-dua pemain menyemai serentak; yang berhenti dahulu bermula giliran biasa (mod Tradisional).",
+		"5. Opening: both players sow simultaneously; whoever stops first plays the first normal turn (Traditional mode)."],
+	"rule_6": ["6. Kampung Hangus: selepas pusingan, Rumah diisi semula 7 biji setiap kampung; kampung tak penuh hangus. Tak dapat isi satu kampung = kalah; maksimum 7 pusingan.",
+		"6. Burnt houses: after a round each rumah refills houses with 7 seeds; unfilled houses are burnt. Can't fill one house = you lose; max 7 rounds."],
 	"tip": ["Setiap negeri ada papan, warna & bunyi yang unik!", "Every state has its own board, colours & sounds!"],
 	"back": ["< Lobi", "< Lobby"],
 	"story_head": ["Jelajah 5 Wilayah", "Explore 5 Regions"],

@@ -8,6 +8,8 @@ var _slot: Control
 var _gen := 0
 var _diff_btns := {}
 var _diff_desc: Label
+var _rule_btns := {}
+var _rule_desc: Label
 var _demo := CongkakLogic.new()
 var _stage := 0
 
@@ -97,6 +99,25 @@ func _ready() -> void:
 		dr.add_child(b)
 		_diff_btns[d] = b
 
+	var rr := HBoxContainer.new()
+	rr.add_theme_constant_override("separation", 8)
+	dv.add_child(rr)
+	var rt := UI.tl("hub_rules", 11, Color("fcd34d"), "xbold")
+	rt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rr.add_child(rt)
+	_rule_desc = UI.lbl("", 10, Color("fde68a", 0.6), "bold")
+	_rule_desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rule_desc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_rule_desc.clip_text = true
+	_rule_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	rr.add_child(_rule_desc)
+	for rk in ["traditional", "quick"]:
+		var rb := Button.new()
+		rb.custom_minimum_size = Vector2(98, 32)
+		rb.pressed.connect(func(): App.rules = rk; App.save(); App.sfx("tap"); _refresh())
+		rr.add_child(rb)
+		_rule_btns[rk] = rb
+
 	# --- modes
 	var m1 := UI.card_button(10, "mode_direct", "mode_direct_s", Color("065f46", 0.9), Color("34d399", 0.7), Color("34d399"))
 	m1.pressed.connect(func(): _play("direct"))
@@ -131,6 +152,13 @@ func _refresh() -> void:
 		b.text = App.t("diff_" + d)
 		UI.style_button(b, Color(cols[d].r, cols[d].g, cols[d].b, 0.28) if on else Color(0.05, 0.03, 0.02, 0.6),
 			cols[d] if on else Color("92400e", 0.5), 16, Color.WHITE if on else Color("fde68a", 0.7), 15)
+	for rk in _rule_btns:
+		var on2: bool = rk == App.rules
+		var rb2: Button = _rule_btns[rk]
+		rb2.text = App.t("rules_" + rk)
+		UI.style_button(rb2, Color("fbbf24", 0.25) if on2 else Color(0.05, 0.03, 0.02, 0.6),
+			Color("fbbf24") if on2 else Color("92400e", 0.5), 14, Color.WHITE if on2 else Color("fde68a", 0.7), 13)
+	_rule_desc.text = App.t("rules_%s_d" % App.rules)
 	_diff_desc.text = "%s • %s" % [App.t("diff_" + App.difficulty), App.t("diff_%s_d" % App.difficulty)]
 	_diff_desc.add_theme_color_override("font_color", cols[App.difficulty])
 	(get_meta("avatar_emblem") as Emblem).kind = App.avatar
