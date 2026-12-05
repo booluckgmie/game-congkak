@@ -4,7 +4,7 @@ extends Node
 ## Everything is synthesised in code (gamelan/kulintang-flavoured pentatonic loops),
 ## so there are no audio assets. Tracks render on a worker thread at startup.
 
-const RATE := 22050
+var _rate := 22050   # 11025 on web (cheaper to synthesise)
 const BASE_DB := -13.0
 
 # scale = semitone offsets, root = Hz, bpm, perc = soft hand-drum ticks, seed = melody seed.
@@ -26,6 +26,7 @@ var _want := ""             # track the game wants playing
 var _playing := ""          # track actually playing
 var _tween: Tween
 var _notes := {}            # note cache; touched only by the render thread
+var _lazy := false          # no threads: tracks render on demand on the main thread
 
 func _ready() -> void:
 	_music = AudioStreamPlayer.new()
@@ -34,11 +35,15 @@ func _ready() -> void:
 	_sting = AudioStreamPlayer.new()
 	_sting.volume_db = -6.0
 	add_child(_sting)
-	if not OS.has_feature("web") or OS.has_feature("threads"):
+	var web := OS.has_feature("web")
+	if web:
+		_rate = 11025
+	if not web or OS.has_feature("threads"):
 		_thread = Thread.new()
 		_thread.start(_render_all)
 	else:
-		_render_all_deferred()   # single-threaded web build
+		_lazy = true             # single-threaded web build: render on demand
+		_render_lazy("menu")
 
 func _exit_tree() -> void:
 	if _thread != null and _thread.is_started():
@@ -58,6 +63,8 @@ func play(track: String) -> void:
 	_mutex.unlock()
 	if s != null:
 		_start(track, s)
+	elif _lazy:
+		_render_lazy(track)
 
 ## Stop the loop and play a one-shot jingle: "win" or "lose".
 func stinger(kind: String) -> void:
@@ -67,6 +74,11 @@ func stinger(kind: String) -> void:
 	_mutex.lock()
 	var s: AudioStreamWAV = _streams.get(kind)
 	_mutex.unlock()
+	if s == null and _lazy:
+		await _render_lazy(kind)
+		_mutex.lock()
+		s = _streams.get(kind)
+		_mutex.unlock()
 	if s != null:
 		_sting.stream = s
 		_sting.play()
@@ -105,14 +117,19 @@ func _render_all() -> void:
 	_store("win", _render_sting(true))
 	_store("lose", _render_sting(false))
 
-## No threads available: render one track per frame so the game stays responsive between tracks.
-func _render_all_deferred() -> void:
+## No threads: render just the track asked for, after one frame so the screen transition
+## has started (the fade hides the short stall). Already-rendered tracks are skipped.
+func _render_lazy(track: String) -> void:
 	await get_tree().process_frame
-	for t in ["menu", "stage0", "stage1", "stage2", "stage3", "stage4"]:
-		_store(t, _render_loop(TRACKS[t]))
-		await get_tree().process_frame
-	_store("win", _render_sting(true))
-	_store("lose", _render_sting(false))
+	_mutex.lock()
+	var have := _streams.has(track)
+	_mutex.unlock()
+	if have:
+		return
+	if TRACKS.has(track):
+		_store(track, _render_loop(TRACKS[track]))
+	else:
+		_store(track, _render_sting(track == "win"))
 
 func _store(track: String, s: AudioStreamWAV) -> void:
 	_mutex.lock()
@@ -140,12 +157,12 @@ func _note(freq: float, dur: float, decay: float) -> PackedFloat32Array:
 	var key := "%.2f_%.2f_%.2f" % [freq, dur, decay]
 	if _notes.has(key):
 		return _notes[key]
-	var n := int(minf(dur, 5.5 / decay) * RATE)
+	var n := int(minf(dur, 5.5 / decay) * _rate)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var w1 := freq * TAU / RATE
+	var w1 := freq * TAU / _rate
 	var w2 := w1 * 2.76
-	var k := decay / RATE
+	var k := decay / _rate
 	for i in n:
 		var env := exp(-float(i) * k) * minf(1.0, float(i) / 60.0)
 		out[i] = (sin(w1 * i) + 0.35 * sin(w2 * i)) * env
@@ -153,7 +170,7 @@ func _note(freq: float, dur: float, decay: float) -> PackedFloat32Array:
 	return out
 
 func _tick(buf: PackedFloat32Array, start: int, amp: float, rng: RandomNumberGenerator) -> void:
-	var n := int(0.05 * RATE)
+	var n := int(0.05 * _rate)
 	for i in n:
 		var idx := (start + i) % buf.size()
 		buf[idx] += (rng.randf() * 2.0 - 1.0) * exp(-float(i) / n * 7.0) * amp
@@ -169,7 +186,7 @@ func _to_wav(buf: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 		data.encode_s16(i * 2, int(clampf(buf[i] * gain, -1.0, 1.0) * 32767.0))
 	var w := AudioStreamWAV.new()
 	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = RATE
+	w.mix_rate = _rate
 	w.data = data
 	if loop:
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -178,11 +195,12 @@ func _to_wav(buf: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 	return w
 
 func _render_loop(cfg: Dictionary) -> AudioStreamWAV:
+	_notes.clear()   # cached notes only repeat within one track
 	var scale: Array = cfg["scale"]
 	var root: float = cfg["root"]
 	var step_s: float = 30.0 / float(cfg["bpm"])   # one eighth note
 	var steps := 64                                  # 8 bars of 8 eighths
-	var step_n := int(step_s * RATE)
+	var step_n := int(step_s * _rate)
 	var buf := PackedFloat32Array()
 	buf.resize(step_n * steps)
 	var rng := RandomNumberGenerator.new()
@@ -233,9 +251,9 @@ func _render_sting(win: bool) -> AudioStreamWAV:
 	var root := 262.0
 	var scale := [0, 4, 7, 12, 16] if win else [12, 7, 3, 0]
 	var gap := 0.14 if win else 0.3
-	var total := int((gap * scale.size() + 1.8) * RATE)
+	var total := int((gap * scale.size() + 1.8) * _rate)
 	var buf := PackedFloat32Array()
 	buf.resize(total)
 	for i in scale.size():
-		_bell(buf, int(i * gap * RATE), _hz(root * (2.0 if win else 1.0), scale[i]), 1.4, 0.4, 2.6 if win else 1.8, false)
+		_bell(buf, int(i * gap * _rate), _hz(root * (2.0 if win else 1.0), scale[i]), 1.4, 0.4, 2.6 if win else 1.8, false)
 	return _to_wav(buf, false)
