@@ -172,6 +172,7 @@ func enter() -> void:
 	_gen += 1
 	_mode = App.match_mode
 	_stage = App.match_stage
+	Music.play("stage%d" % _stage)
 	var th := Stages.theme_of(_stage)
 	main.fade_theme(th, 0.8)
 	board.th = th
@@ -238,6 +239,7 @@ func _reset_match() -> void:
 	_busy = false
 
 func _begin() -> void:
+	Music.play("stage%d" % _stage)
 	_close_modal()
 	_reset_match()
 	logic.traditional = App.rules == "traditional"
@@ -612,6 +614,10 @@ func _finish() -> void:
 	if logic.traditional and not draw:
 		sub = (sub + "\n" if sub != "" else "") + App.t("go_cant_fill", [_who(1 - logic.winner)])
 	App.sfx("win" if win else ("lose" if not draw and _mode != "pvp" else "bonus"), 0, _audio)
+	if draw:
+		Music.stop()
+	else:
+		Music.stinger("win" if win or _mode == "pvp" else "lose")
 	await get_tree().create_timer(0.8).timeout
 	var cv := _card(440)
 	var v: VBoxContainer = cv[1]

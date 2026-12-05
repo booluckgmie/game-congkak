@@ -44,6 +44,8 @@ func go(name: String) -> void:
 	if _switching:
 		return
 	_switching = true
+	if name != "game":
+		Music.play("menu")
 	var next: Screen = screens[name]
 	if current != null:
 		var out := create_tween()
